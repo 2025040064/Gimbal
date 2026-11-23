@@ -191,15 +191,23 @@ static void Show(void)
         line[pos] = 0;
     } else {
         sprintf(line, "ID:%u %s", task.id, task.centered ? "CENTER" : "");
+        if (task.mode == 'F' && (pitch.position <= -pitch_limit || pitch.position >= pitch_limit))
+            sprintf(line, "ID:%u P-LIMIT", task.id);
     }
     Line(2, line);
     sprintf(line, "X:%d Y:%d", frame.x, frame.y);
     Line(4, line);
     if (task.mode == 'F') {
-        uint32_t now = HAL_GetTick();
-        if (task.state == TASK_OCCLUDED && now - task.lost_at < TARGET_LOSS_SEARCH_DELAY_MS)
-            sprintf(line, "WAIT:%lums", (unsigned long)(TARGET_LOSS_SEARCH_DELAY_MS - (now - task.lost_at)));
-        else sprintf(line, "CENTER:%lums", (unsigned long)(task.centered ? now - task.center_since : 0));
+        int32_t position = pitch.position;
+        int32_t goal = pitch.goal;
+        uint16_t ticks = pitch.period_ticks;
+        int32_t commanded_speed = 0;
+        if (!control_stalled && goal != position && ticks)
+            commanded_speed = (1000000 / (50 * (int32_t)ticks)) * (goal > position ? 1 : -1);
+        /* Commanded steps/rate, not an encoder or measured physical angle. */
+        sprintf(line, "P:%ld V:%ld", (long)position, (long)commanded_speed);
+        Log("PITCH,%lu,P=%ld,G=%ld,V=%ld,M=%u,Y=%d\r\n", (unsigned long)HAL_GetTick(),
+            (long)position, (long)goal, (long)commanded_speed, (unsigned)task.motion, frame.y);
     }
     else if (task.mode == 'B') sprintf(line, "HOLD:%lums", (unsigned long)task.hold_ms);
     else if (task.mode == 'D') sprintf(line, "PASS:%u/%u", task.d_passes, task.d_trials);
