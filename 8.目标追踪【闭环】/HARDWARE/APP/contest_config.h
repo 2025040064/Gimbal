@@ -1,38 +1,57 @@
 #ifndef CONTEST_CONFIG_H
 #define CONTEST_CONFIG_H
 
-/* Competition operator changes only this target ID (0-9). */
-#define CONTEST_TARGET_ID 1
+#define CONTEST_TARGET_ID 5 
 
-/* Internal setup: one continuous search/track/reacquire workflow, no round switching. */
 #define CONTEST_MODE 'F'
-#define VISION_ONE_WAY 1 /* K230 TX -> PB11 RX only; target selection stays on STM32. */
+#define VISION_ONE_WAY 1
 
-/* Pulses per full revolution of the OUTPUT axis, including reduction. */
-/* Confirmed 2026-11-12: both Yingpengfei 42 motors, 20000 pulses/rev, direct drive. */
 #define YAW_PULSES_PER_TURN 20000
 #define PITCH_PULSES_PER_TURN 20000
 #define YAW_POSITIVE_CW 1
 #define PITCH_POSITIVE_CW 0
 
-/* Establish safe speeds and coverage on the assembled gimbal before enabling. */
 #define MOTION_CALIBRATED 1
-#define SCAN_PITCH_STEP_DEG 10
-#define SEARCH_PITCH_LIMIT_DEG 10 /* search B/C/D/F around reset zero; A keeps full scan range */
+
+#define SCAN_PITCH_STEP_DEG 1
+#define SEARCH_PITCH_LIMIT_DEG 3
 #define SCAN_PULSE_US 1000
+
+#define SEARCH_RELATIVE_MODE 1
+
+#define TRACK_YAW_MAX_PPS 1667
+#define TRACK_PITCH_MAX_PPS 1429
+#define TRACK_YAW_GAIN_PPS 2400
+#define TRACK_PITCH_GAIN_PPS 2400
+
+#define TRACK_YAW_ACCEL_PPS2 6000
+#define TRACK_PITCH_ACCEL_PPS2 6000
+
+#define TRACK_MIN_ACTIVE_PPS 20
+#define TRACK_REVERSE_PCT 50
+#define TRACK_DECEL_PPS2 12000
 #define TRACK_MIN_PULSE_US 700
+#define TRACK_ACCEL_PPS2 2400
+#define TRACK_GAIN_PPS 2000 
+
+#define TRACK_LEAD_PCT 50
+#define TRACK_LEAD_MAX_PX 10
+
+#define TRACK_FF_PCT 0
+#define TRACK_FF_MAX_PX_PER_S 400
+#define TRACK_FF_SMOOTH_PCT 30
+
 #define CENTER_TOLERANCE_PX 12
-#define TRACK_DEADZONE_PX 8
-#define TRACK_RESTART_PX 12
+#define TRACK_DEADZONE_PX 3
+#define TRACK_RESTART_PX 5
 #define TRACK_OBSERVATION_MS 350u
 #define TRACK_LOSS_WAIT_MS 450u
-#define TARGET_LOSS_SEARCH_DELAY_MS 2000 /* Hold current position after first missing-target frame. */
-#define TRACK_ACCEL_PPS2 2400
-#define TRACK_GAIN_PPS 2000 /* speed at one half-frame error, before saturation */
+#define TARGET_LOSS_SEARCH_DELAY_MS 2000
 
-/* Manual forward zero at EVERY reset. Limits are relative to that zero. */
+#define TRACK_DIAG_DISPLAY 1
+
 #define YAW_LIMIT_DEG 60
-#define PITCH_LIMIT_DEG 20
+#define PITCH_LIMIT_DEG 12
 #define A_SCAN_MS 60000u
 #define ACQUIRE_MS 15000u
 #define CENTER_REQUIRED_MS 1000u
@@ -49,9 +68,48 @@
 #define ARM_TIMEOUT_MS 5000u
 #define CONTROL_STALL_MS 100u
 
-/* In J mode, verify one axis at a time, starting at the manual zero. */
 #define JOG_AXIS 0
 #define JOG_PULSES 100
 #define JOG_PULSE_US 8000
+
+#define PITCH_AUTO_LEVEL 0
+
+#define PITCH_CMD_UP_SIGN -1
+
+#define IMU_PITCH_SIGN 1
+
+#define IMU_LEVEL_BIAS_DEG 0.0f
+
+#define LEVEL_TOLERANCE_DEG 0.5f
+#define LEVEL_TIMEOUT_MS 15000u
+
+#define LEVEL_MAX_CORRECTION_DEG 20.0f
+#define LEVEL_STABLE_MS 600u
+#define LEVEL_MOVE_PULSE_US 5000u
+#define LEVEL_PROBE_PULSES 80u
+#define LEVEL_PROBE_PULSE_US 8000u
+
+#define LEVEL_PROBE_ATTEMPTS 3u
+#define LEVEL_PROBE_RETRY_PULSES 120u
+
+#define LEVEL_PROBE_MIN_DEG 0.15f
+
+#define LEVEL_SETTLE_MS 250u
+
+#define LEVEL_PROGRESS_DEG 0.15f
+#define LEVEL_MAX_CORRECTIONS 12u
+#define LEVEL_SAMPLE_MS 20u
+#define LEVEL_MIN_VALID_SAMPLES 8
+#define LEVEL_SENSOR_LOST_MS 300u
+
+#define LEVEL_IMU_STARTUP_MS 1200u
+
+#define LEVEL_PITCH_WINDOW 8u
+
+#define GUARD_TRIP_SAMPLES 5u
+
+#define GUARD_MARGIN_DEG 2.0f
+
+#define MOTOR_ENA_ASSERT_LEVEL 0
 
 #endif

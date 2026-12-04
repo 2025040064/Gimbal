@@ -32,4 +32,6 @@ void MotorCtrl_Move(MotorCtrl_TypeDef *motor, int32_t goal, uint16_t period_us);
 void MotorCtrl_Stop(MotorCtrl_TypeDef *motor);
 void MotorCtrl_Update(MotorCtrl_TypeDef *motor);
 
+void MotorCtrl_Rezero(MotorCtrl_TypeDef *motor);
+
 #endif

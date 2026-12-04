@@ -1,4 +1,5 @@
 #include "motor.h"
+#include "contest_config.h"
 
 Motor_HandleTypeDef hmotor1 = {GPIOA, GPIO_PIN_0, GPIOA, GPIO_PIN_1, GPIOA, GPIO_PIN_2};
 Motor_HandleTypeDef hmotor2 = {GPIOB, GPIO_PIN_0, GPIOB, GPIO_PIN_1, GPIOA, GPIO_PIN_3};
@@ -15,9 +16,11 @@ static void Output(GPIO_TypeDef *port, uint16_t pin, GPIO_PinState level)
 
 void MotorCtrl_Init(MotorCtrl_TypeDef *motor, Motor_HandleTypeDef *hw, uint8_t positive_cw)
 {
+    GPIO_PinState ena = MOTOR_ENA_ASSERT_LEVEL ? GPIO_PIN_SET : GPIO_PIN_RESET;
     motor->hw = hw;
     motor->positive_cw = positive_cw;
-    Output(hw->ENA_GPIO_Port, hw->ENA_Pin, GPIO_PIN_RESET);
+
+    Output(hw->ENA_GPIO_Port, hw->ENA_Pin, ena);
     Output(hw->PUL_GPIO_Port, hw->PUL_Pin, GPIO_PIN_RESET);
     Output(hw->DIR_GPIO_Port, hw->DIR_Pin, GPIO_PIN_RESET);
 }
@@ -39,6 +42,18 @@ void MotorCtrl_Stop(MotorCtrl_TypeDef *motor)
     motor->goal = motor->position;
     motor->direction = 0;
     motor->remaining_ticks = 0;
+    __set_PRIMASK(irq);
+}
+
+void MotorCtrl_Rezero(MotorCtrl_TypeDef *motor)
+{
+    uint32_t irq = __get_PRIMASK();
+    __disable_irq();
+    motor->position = 0;
+    motor->goal = 0;
+    motor->direction = 0;
+    motor->remaining_ticks = 0;
+    motor->period_ticks = 0;
     __set_PRIMASK(irq);
 }
 

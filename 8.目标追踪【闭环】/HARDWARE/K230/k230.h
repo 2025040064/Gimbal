@@ -17,5 +17,8 @@ int K230_Parse(const char *line, VisionFrame *out);
 void K230_Init(void);
 int K230_Read(VisionFrame *out);
 int K230_Send(const char *command);
+uint32_t K230_Lines(void);
+uint32_t K230_BadLines(void);
+const char *K230_LastLine(void);
 
 #endif

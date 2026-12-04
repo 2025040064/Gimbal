@@ -78,9 +78,17 @@ extern UART_HandleTypeDef huart3;
 static uint8_t byte_in;
 static char receive[320];
 static char mailbox[320];
+static char snapshot[320];
 static uint16_t index_in;
+static volatile uint16_t mailbox_len;
 static uint8_t rx_state;
 static volatile uint8_t ready;
+static volatile uint32_t rx_lines;
+static uint32_t rx_bad;
+
+uint32_t K230_Lines(void) { return rx_lines; }
+uint32_t K230_BadLines(void) { return rx_bad; }
+const char *K230_LastLine(void) { return snapshot; }
 
 void K230_Init(void)
 {
@@ -95,10 +103,16 @@ int K230_Send(const char *command)
 
 int K230_Read(VisionFrame *out)
 {
+    uint32_t irq;
     int parsed;
     if (!ready) return 0;
-    parsed = K230_Parse(mailbox, out);
+    irq = __get_PRIMASK();
+    __disable_irq();
+    memcpy(snapshot, mailbox, mailbox_len);
     ready = 0;
+    __set_PRIMASK(irq);
+    parsed = K230_Parse(snapshot, out);
+    if (!parsed) ++rx_bad;
     return parsed;
 }
 
@@ -117,7 +131,9 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *uart)
         if (byte_in == '\n' && !ready) {
             receive[index_in] = 0;
             memcpy(mailbox, receive, index_in + 1u);
+            mailbox_len = index_in + 1u;
             ready = 1;
+            ++rx_lines;
         }
         rx_state = 0;
     }

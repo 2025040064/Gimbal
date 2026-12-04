@@ -138,7 +138,7 @@
           </Flash1>
           <bUseTDR>1</bUseTDR>
           <Flash2>BIN\UL2V8M.DLL</Flash2>
-          <Flash3></Flash3>
+          <Flash3>"" ()</Flash3>
           <Flash4></Flash4>
           <pFcarmOut></pFcarmOut>
           <pFcarmGrp></pFcarmGrp>
@@ -340,7 +340,7 @@
               <MiscControls></MiscControls>
               <Define>USE_HAL_DRIVER,STM32F103xB</Define>
               <Undefine></Undefine>
-              <IncludePath>../Core/Inc;../Drivers/STM32F1xx_HAL_Driver/Inc;../Drivers/STM32F1xx_HAL_Driver/Inc/Legacy;../Drivers/CMSIS/Device/ST/STM32F1xx/Include;../Drivers/CMSIS/Include;../HARDWARE/OLED;..\HARDWARE\MORTOR;..\HARDWARE\K230;..\HARDWARE\K230;..\HARDWARE\ADC;..\HARDWARE\MPU6050;..\HARDWARE\STABILIZER;..\HARDWARE\DWT_DELAY;..\HARDWARE\APP</IncludePath>
+              <IncludePath>../Core/Inc;../Drivers/STM32F1xx_HAL_Driver/Inc;../Drivers/STM32F1xx_HAL_Driver/Inc/Legacy;../Drivers/CMSIS/Device/ST/STM32F1xx/Include;../Drivers/CMSIS/Include;../HARDWARE/OLED;..\HARDWARE\MORTOR;..\HARDWARE\K230;..\HARDWARE\K230;..\HARDWARE\ADC;..\HARDWARE\MPU6050;..\HARDWARE\STABILIZER;..\HARDWARE\DWT_DELAY;..\HARDWARE\APP;..\HARDWARE\LEVELING;..\HARDWARE\DIAG</IncludePath>
             </VariousControls>
           </Cads>
           <Aads>
@@ -660,6 +660,26 @@
               <FileName>stabilizer.h</FileName>
               <FileType>5</FileType>
               <FilePath>..\HARDWARE\STABILIZER\stabilizer.h</FilePath>
+            </File>
+            <File>
+              <FileName>leveling.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\HARDWARE\LEVELING\leveling.c</FilePath>
+            </File>
+            <File>
+              <FileName>leveling.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\HARDWARE\LEVELING\leveling.h</FilePath>
+            </File>
+            <File>
+              <FileName>diag.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\HARDWARE\DIAG\diag.c</FilePath>
+            </File>
+            <File>
+              <FileName>diag.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\HARDWARE\DIAG\diag.h</FilePath>
             </File>
             <File>
               <FileName>dwt_delay.c</FileName>

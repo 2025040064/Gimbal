@@ -7,18 +7,21 @@ SENSOR_HEIGHT = 480
 SENSOR_FPS = 30
 VFLIP = False
 HMIRROR = False
-CAMERA_ONLY = False  # Set to True to test the camera and IDE preview alone.
+CAMERA_ONLY = False
 ENABLE_IDE_PREVIEW = True
+PREVIEW_EVERY_N_FRAMES = 2
+ENABLE_RECORDING = False
 
-UART_TX_PIN = 50  # WonderMK external TX -> STM32 PB11.
-UART_RX_PIN = 51  # WonderMK external RX <- STM32 PB10.
-ONE_WAY = True  # Only TX GPIO50 -> STM32 PB11, plus common ground.
+UART_TX_PIN = 50
+UART_RX_PIN = 51
+ONE_WAY = True
 COMMAND_INPUT = "none"
-INITIAL_TARGET_ID = None  # One-way mode broadcasts all IDs; STM32 selects locally.
-SEND_INTERVAL_MS = 50
-DETECT_INTERVAL_MS = 0  # Run each loop; avoid adding 150 ms to inference latency.
+INITIAL_TARGET_ID = None
+SEND_INTERVAL_MS = 33
+DETECT_INTERVAL_MS = 0
 CONFIRM_FRAMES = 3
-STATUS_INTERVAL_MS = 2000
+GC_EVERY_N_FRAMES = 0
+STATUS_INTERVAL_MS = 1000
 COMMAND_TIMEOUT_MS = 2000
 VISION_IDLE, VISION_SCAN, VISION_TRACK, VISION_FAULT = 0, 1, 2, 3
 
@@ -30,10 +33,9 @@ RECORD_ROOT = "/sdcard/gimbal_records"
 RECORD_INTERVAL_MS = 100
 RECORD_QUALITY = 50
 RECORD_MIN_FREE_BYTES = 16 * 1024 * 1024
-MAX_OBSERVATION_MS = 300  # Do not deliver slow, stale coordinates as fresh targets.
+MAX_OBSERVATION_MS = 500
 FRAME_HEADER = b"\xAA\x55"
 FRAME_TAIL = b"\r\n"
-
 
 def normalize_detections(result):
     """Convert the camera-test YOLO output (boxes/ids/scores) to valid xywh."""
@@ -63,7 +65,6 @@ def normalize_detections(result):
             detections.append((digit, (x, y, right - x, bottom - y)))
     return detections
 
-
 def open_detector():
     import os
     from libs.YOLO import YOLOv8
@@ -74,18 +75,15 @@ def open_detector():
                   conf_thresh=CONF_THRESHOLD, nms_thresh=NMS_THRESHOLD,
                   max_boxes_num=50, debug_mode=0)
 
-
 def center(rect):
     x, y, width, height = rect
     return x + width // 2, y + height // 2
-
 
 def nearby(previous, current):
     old_x, old_y = center(previous)
     new_x, new_y = center(current)
     return (abs(new_x - old_x) <= max(previous[2], current[2])
             and abs(new_y - old_y) <= max(previous[3], current[3]))
-
 
 class CommandReader:
     def __init__(self):
@@ -105,7 +103,6 @@ class CommandReader:
                 else:
                     self.discard = True
 
-
 class USBCommandInput:
     def __init__(self, stream, poller, pollin):
         self.stream = stream
@@ -123,7 +120,6 @@ class USBCommandInput:
                 break
             data.extend(chunk.encode() if isinstance(chunk, str) else chunk)
         return data
-
 
 def open_uart():
     print("[BOOT] UART_IMPORT")
@@ -144,7 +140,6 @@ def open_uart():
     print("[OK] UART3_READY")
     return uart
 
-
 class UARTCommandInput:
     def __init__(self, uart):
         self.uart = uart
@@ -152,7 +147,6 @@ class UARTCommandInput:
     def __call__(self, limit):
         available = self.uart.any()
         return self.uart.read(min(limit, available)) if available else None
-
 
 def open_command_input(uart):
     if COMMAND_INPUT == "none":
@@ -173,7 +167,6 @@ def open_command_input(uart):
     except (ImportError, AttributeError, OSError, TypeError, ValueError) as error:
         print("COMMAND_INPUT_ERROR,USB", error)
         return None
-
 
 class VisionSession:
     def __init__(self, ticks_diff):
@@ -199,7 +192,7 @@ class VisionSession:
             self.target_id = None
             self.mode = VISION_IDLE
         elif len(line) == 4 and line[:3] == b"ID," and 48 <= line[3] <= 57:
-            # The STM32 contest protocol selects IDs 0-9.
+
             target_id = line[3] - 48
             if target_id == self.target_id:
                 return True
@@ -222,7 +215,7 @@ class VisionSession:
         return result
 
     def observe(self, detections, now):
-        # STM32 owns the scan deadline. Stay in SCAN until its next command.
+
         self.sequence = (self.sequence + 1) & 0xFFFF
 
         by_id = {}
@@ -258,7 +251,6 @@ class VisionSession:
         selected = confirmed.get(self.target_id) if self.mode == VISION_TRACK else None
         return coordinate_frame(selected, confirmed, self.mode, self.target_id, self.sequence)
 
-
 def broadcast_frame(confirmed, sequence, fault=False):
     items = [] if fault else sorted(confirmed.items())
     fields = ["ALL", str(DETECT_WIDTH), str(DETECT_HEIGHT), str(sequence), "3" if fault else "0", str(len(items))]
@@ -266,7 +258,6 @@ def broadcast_frame(confirmed, sequence, fault=False):
         cx, cy = center(rect)
         fields.extend(str(value) for value in (digit, cx, cy, rect[2], rect[3]))
     return FRAME_HEADER + ",".join(fields).encode() + FRAME_TAIL
-
 
 def coordinate_frame(rect, ids, mode, target_id, sequence):
     mask = 0
@@ -285,23 +276,20 @@ def coordinate_frame(rect, ids, mode, target_id, sequence):
     )
     return FRAME_HEADER + payload.encode() + FRAME_TAIL
 
-
 def send_coordinates(uart, session, confirmed):
     frame = session.packet(confirmed)
     sent = uart.write(frame)
     if sent != len(frame):
         raise OSError("UART3 short write: {} of {}".format(sent, len(frame)))
 
-
 def draw_overlay(frame, confirmed, target_id):
     for digit, rect in confirmed.items():
         color = (0, 255, 0) if digit == target_id else (255, 255, 0)
         frame.draw_rectangle(rect, color=color, thickness=2)
-        frame.draw_string(rect[0], max(0, rect[1] - 18), str(digit), color=color, scale=2)
+        frame.draw_string_advanced(rect[0], max(0, rect[1] - 18), 16, str(digit), color=color)
     if target_id in confirmed:
         cx, cy = center(confirmed[target_id])
         frame.draw_cross(cx, cy, color=(0, 255, 0))
-
 
 def cleanup(action, *args):
     try:
@@ -309,12 +297,9 @@ def cleanup(action, *args):
     except Exception as error:
         print("CLEANUP_ERROR", error)
 
-
 def report_scan_result(result):
     if result is not None:
         print("SCAN_RESULT,{}".format(",".join([str(digit) for digit in result])))
-
-
 
 class ContestRecorder:
     """Raw MJPEG plus timestamps; a new directory for every task, never overwrite."""
@@ -333,7 +318,7 @@ class ContestRecorder:
                 raise
         self.check_space()
         self.reserve()
-        # Probe the reserved, newly created directory before advertising readiness.
+
         probe = self.folder + "/write_check"
         with open(probe, "wb") as stream:
             self.write_all(stream, b"ready")
@@ -431,11 +416,10 @@ class ContestRecorder:
             self.folder = None
         elif self.folder is not None:
             import os
-            os.rmdir(self.folder)  # Only the empty directory reserved by this instance.
+            os.rmdir(self.folder)
             self.folder = None
         if error is not None:
             raise error
-
 
 def main():
     import gc
@@ -443,6 +427,7 @@ def main():
     import time
     from media.media import MediaManager
     from media.sensor import Sensor
+    from media.display import Display
 
     if INITIAL_TARGET_ID is not None and (
         type(INITIAL_TARGET_ID) is not int or not 0 <= INITIAL_TARGET_ID <= 9
@@ -460,7 +445,7 @@ def main():
     try:
         print("[BOOT] WONDERMK_CONTEST_TX_V6 640x480 UART3 GPIO50 TX")
         print("[BOOT] CAMERA_ONLY={} IDE_PREVIEW={}".format(CAMERA_ONLY, ENABLE_IDE_PREVIEW))
-        # Set up the external UART before starting the camera's capture engine.
+
         if not CAMERA_ONLY:
             stage = "UART_INIT"
             uart = open_uart()
@@ -477,10 +462,28 @@ def main():
         if not CAMERA_ONLY:
             sensor.set_framesize(width=DETECT_WIDTH, height=DETECT_HEIGHT, chn=2)
             sensor.set_pixformat(Sensor.RGBP888, chn=2)
+        try:
+            sensor.set_auto_whitebal(True)
+        except Exception:
+            pass
+        try:
+            sensor.set_auto_exposure(True)
+        except Exception:
+            pass
         stage = "MEDIA_INIT"
         print("[BOOT]", stage)
         MediaManager.init()
         media_ready = True
+        display = None
+        if ENABLE_IDE_PREVIEW:
+            stage = "DISPLAY_INIT"
+            print("[BOOT]", stage)
+            try:
+                Display.init(Display.VIRT, width=DETECT_WIDTH, height=DETECT_HEIGHT, to_ide=True)
+                display = Display
+            except Exception as error:
+                print("[WARN] DISPLAY_INIT_FAILED", error)
+                display = None
         stage = "SENSOR_RUN"
         print("[BOOT]", stage)
         sensor.run()
@@ -492,8 +495,11 @@ def main():
         first_frame_retries = 2
         last_send = last_detect = None
         tracked_id = None
+        active_id = None
         last_status = time.ticks_ms()
         frames = command_count = detect_ms = 0
+        raw_count = stale_drops = 0
+        last_gc_frame = 0
         last_command = None
         print("[BOOT] FIRST_SNAPSHOT")
         while True:
@@ -545,9 +551,9 @@ def main():
             frames += 1
             if first_frame:
                 print("[OK] FIRST_SNAPSHOT", frame.width(), frame.height())
-                if ENABLE_IDE_PREVIEW:
+                if display is not None:
                     stage = "FIRST_PREVIEW"
-                    frame.compress_for_ide()
+                    display.show_image(frame)
                     print("[OK] FIRST_PREVIEW")
                 first_frame = False
                 if not CAMERA_ONLY:
@@ -558,12 +564,15 @@ def main():
                     stage = "PREPROCESS_CONFIG"
                     detector.config_preprocess()
                     print("[OK] PREPROCESS_CONFIG")
-                    stage = "RECORD_PREPARE"
-                    recorder = ContestRecorder(RECORD_ROOT, time.ticks_ms, time.ticks_diff)
-                    print("[OK] RECORD_READY")
-                    if ONE_WAY:
-                        recorder.start("ALL", -1, time.ticks_ms())
-                    # First normal frame is sent only after model/camera/storage are ready.
+                    if ENABLE_RECORDING:
+                        stage = "RECORD_PREPARE"
+                        recorder = ContestRecorder(RECORD_ROOT, time.ticks_ms, time.ticks_diff)
+                        print("[OK] RECORD_READY")
+                        if ONE_WAY:
+                            recorder.start("ALL", -1, time.ticks_ms())
+                    else:
+                        print("[RECORD] DISABLED")
+
                     send_coordinates(uart, session, {})
                     last_send = time.ticks_ms()
                     print("[LINK] Broadcasting all IDs; STM32 selects target" if ONE_WAY else "[LINK] Waiting for STM32 commands")
@@ -585,22 +594,25 @@ def main():
                         detections = normalize_detections(detector.run(ai_input))
                     finally:
                         del ai_input, ai_frame
+                    raw_count = len(detections)
                     now = time.ticks_ms()
                     detect_ms = time.ticks_diff(now, started)
                     if detect_ms > MAX_OBSERVATION_MS:
                         detections = []
+                        stale_drops += 1
                         print("[WARN] STALE_INFERENCE {} ms".format(detect_ms))
                     confirmed, new_ids, scan_result = session.observe(detections, now)
                     observation_gap = 0 if last_detect is None else time.ticks_diff(now, last_detect)
                     last_detect = now
                     selected = confirmed.get(session.target_id)
                     cx, cy = center(selected) if selected is not None else (-1, -1)
-                    recorder.event(now, "OBS", session.sequence, session.target_id, cx, cy,
-                                   selected[2] if selected else -1, selected[3] if selected else -1)
-                    recorder.event(now, "TIMING", detect_ms, observation_gap)
-                    if ONE_WAY:
-                        for digit, rect in sorted(confirmed.items()):
-                            recorder.event(now, "DETECTION", session.sequence, digit, *rect)
+                    if recorder is not None:
+                        recorder.event(now, "OBS", session.sequence, session.target_id, cx, cy,
+                                       selected[2] if selected else -1, selected[3] if selected else -1)
+                        recorder.event(now, "TIMING", detect_ms, observation_gap)
+                        if ONE_WAY:
+                            for digit, rect in sorted(confirmed.items()):
+                                recorder.event(now, "DETECTION", session.sequence, digit, *rect)
                     if first_detection:
                         print("[OK] FIRST_DETECTION", detect_ms, "ms")
                         first_detection = False
@@ -612,37 +624,43 @@ def main():
                 if tracked_id != active_id:
                     if tracked_id is not None:
                         print("LOST,{}".format(tracked_id))
-                        recorder.event(now, "LOST", tracked_id)
+                        if recorder is not None:
+                            recorder.event(now, "LOST", tracked_id)
                     if active_id is not None:
                         print("TRACK,{}".format(active_id))
-                        recorder.event(now, "TRACK", active_id)
+                        if recorder is not None:
+                            recorder.event(now, "TRACK", active_id)
                     tracked_id = active_id
                 stage = "UART_TX"
                 if last_send is None or time.ticks_diff(now, last_send) >= SEND_INTERVAL_MS:
                     send_coordinates(uart, session, confirmed)
                     last_send = now
-                stage = "RECORD_FRAME"
-                recorder.capture(frame, captured_at)
-                draw_overlay(frame, confirmed, active_id)
+                if recorder is not None:
+                    stage = "RECORD_FRAME"
+                    recorder.capture(frame, captured_at)
 
-            if ENABLE_IDE_PREVIEW:
+            preview_due = display is not None and PREVIEW_EVERY_N_FRAMES >= 1 and frames % PREVIEW_EVERY_N_FRAMES == 0
+            if preview_due:
                 stage = "PREVIEW"
-                frame.compress_for_ide()
+                draw_overlay(frame, confirmed, active_id)
+                display.show_image(frame)
             now = time.ticks_ms()
             if time.ticks_diff(now, last_status) >= STATUS_INTERVAL_MS:
                 if ONE_WAY:
-                    print("[STATUS] frames={} link=TX_ALL seq={} detect_ms={} cards={}".format(
-                        frames, session.sequence, detect_ms, sorted(confirmed)))
+                    print("[STATUS] frames={} link=TX_ALL seq={} detect_ms={} raw={} stale={} cards={}".format(
+                        frames, session.sequence, detect_ms, raw_count, stale_drops, sorted(confirmed)))
                 else:
-                    print("[STATUS] frames={} mode={} id={} rx_commands={} seq={} detect_ms={} cards={}".format(
+                    print("[STATUS] frames={} mode={} id={} rx_commands={} seq={} detect_ms={} raw={} stale={} cards={}".format(
                         frames, session.mode, session.target_id, command_count,
-                        session.sequence, detect_ms, sorted(confirmed)))
+                        session.sequence, detect_ms, raw_count, stale_drops, sorted(confirmed)))
                 if recorder is not None:
                     print("[RECORD_STATUS] frames={} gap_ms={} encode_ms={} write_ms={} total_ms={}".format(
                         recorder.frames, recorder.gap_ms, recorder.encode_ms, recorder.write_ms, recorder.total_ms))
                 last_status = now
             del frame
-            gc.collect()
+            if GC_EVERY_N_FRAMES > 0 and frames - last_gc_frame >= GC_EVERY_N_FRAMES:
+                gc.collect()
+                last_gc_frame = frames
             time.sleep_ms(1)
 
     except KeyboardInterrupt:
@@ -650,7 +668,7 @@ def main():
         print("STOPPED")
     except Exception as error:
         exit_reason = "ERROR_" + stage
-        # IDE interrupt must leave the loop; never silently disable detection.
+
         print("[ERROR]", stage, error)
         raise
     finally:
@@ -665,12 +683,13 @@ def main():
             cleanup(detector.deinit)
         if sensor_running:
             cleanup(sensor.stop)
+        if display is not None:
+            cleanup(display.deinit)
         gc.collect()
         if media_ready:
             os.exitpoint(os.EXITPOINT_ENABLE_SLEEP)
             time.sleep_ms(100)
             cleanup(MediaManager.deinit)
-
 
 if __name__ == "__main__":
     main()

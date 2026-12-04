@@ -23,6 +23,27 @@
 #if TRACK_ACCEL_PPS2 < 1000 || TRACK_ACCEL_PPS2 > 20000 || TRACK_GAIN_PPS < 1 || TRACK_GAIN_PPS > 10000
 #error Invalid tracking gain or acceleration
 #endif
+#if TRACK_YAW_MAX_PPS < 100 || TRACK_YAW_MAX_PPS > 2000 || \
+    TRACK_PITCH_MAX_PPS < 100 || TRACK_PITCH_MAX_PPS > 2000
+#error Tracking speed ceiling must be within the 500us motor pulse floor
+#endif
+#if TRACK_YAW_ACCEL_PPS2 < 1000 || TRACK_PITCH_ACCEL_PPS2 < 1000 || \
+    TRACK_YAW_ACCEL_PPS2 > 30000 || TRACK_PITCH_ACCEL_PPS2 > 30000 || \
+    TRACK_DECEL_PPS2 < 1000 || TRACK_DECEL_PPS2 > 40000
+#error Invalid per-axis acceleration ramp
+#endif
+#if TRACK_MIN_ACTIVE_PPS < 20 || TRACK_MIN_ACTIVE_PPS > 300
+#error Invalid minimum active follow speed
+#endif
+#if TRACK_REVERSE_PCT < 10 || TRACK_REVERSE_PCT > 100
+#error Invalid reverse speed percentage
+#endif
+#if TRACK_LEAD_PCT < 0 || TRACK_LEAD_PCT > 100
+#error Invalid predictive lead percentage
+#endif
+#if TRACK_LEAD_MAX_PX < 0 || TRACK_LEAD_MAX_PX > 60
+#error Invalid predictive lead clamp
+#endif
 
 void TrackControl_Reset(TrackControl *c)
 {
@@ -30,42 +51,116 @@ void TrackControl_Reset(TrackControl *c)
 }
 
 int32_t TrackControl_Update(TrackControl *c, int error, int half,
-                           uint16_t sequence, uint32_t now)
+                           uint16_t sequence, uint32_t now,
+                           const TrackTuning *tuning)
 {
-    int32_t wanted, step, magnitude;
-    uint32_t dt;
-    if (half <= 0) { TrackControl_Reset(c); return 0; }
-    if (!c->initialized) {
-        c->initialized = 1;
-        c->sequence = sequence;
-        c->filtered_q8 = error * 256;
-        c->updated = now;
-    } else if (sequence != c->sequence) {
-        c->sequence = sequence;
-        /* Only new camera observations advance the filter. */
-        c->filtered_q8 += (error * 256 - c->filtered_q8) * 3 / 4;
+    int32_t wanted, step, magnitude, ceiling, accel, est, delta, lead;
+    int32_t shift_px_s, world, dv, vpx_s, ff;
+    uint32_t dt, fdt;
+
+    if (half <= 0 || tuning == 0 || tuning->gain_pps <= 0) {
+        TrackControl_Reset(c);
+        return 0;
     }
+
     dt = now - c->updated;
     c->updated = now;
     if (dt > 50u) dt = 50u;
+
+    shift_px_s = c->speed * half / tuning->gain_pps;
+    if (shift_px_s > 2000) shift_px_s = 2000;
+    else if (shift_px_s < -2000) shift_px_s = -2000;
+    c->motor_q8 += shift_px_s * 256 * (int32_t)dt / 1000;
+
+    if (!c->initialized) {
+        c->initialized = 1;
+        c->sequence = sequence;
+        c->prev_error = error;
+        c->est_q8 = error * 256;
+        c->frame_tick = now;
+        c->motor_q8 = 0;
+        c->world_prev_q8 = error * 256;
+        c->vel_q8 = 0;
+        c->world_valid = 0;
+    } else if (sequence != c->sequence) {
+
+        delta = error - c->prev_error;
+        lead = delta * TRACK_LEAD_PCT / 100;
+        if (lead > (int32_t)TRACK_LEAD_MAX_PX) lead = (int32_t)TRACK_LEAD_MAX_PX;
+        else if (lead < -(int32_t)TRACK_LEAD_MAX_PX) lead = -(int32_t)TRACK_LEAD_MAX_PX;
+        c->est_q8 = (error + lead) * 256;
+        c->prev_error = error;
+
+        fdt = now - c->frame_tick;
+        if (fdt < 8u) fdt = 8u;
+        if (fdt > 200u) fdt = 200u;
+        world = error * 256;
+        if (c->world_valid) {
+            dv = world - c->world_prev_q8 + c->motor_q8;
+            vpx_s = dv * 1000 / 256 / (int32_t)fdt;
+
+            if (vpx_s > TRACK_FF_MAX_PX_PER_S) vpx_s = TRACK_FF_MAX_PX_PER_S;
+            else if (vpx_s < -TRACK_FF_MAX_PX_PER_S) vpx_s = -TRACK_FF_MAX_PX_PER_S;
+
+            c->vel_q8 = c->vel_q8 * (100 - TRACK_FF_SMOOTH_PCT) / 100
+                      + vpx_s * 256 * TRACK_FF_SMOOTH_PCT / 100;
+        }
+        c->world_prev_q8 = world;
+        c->world_valid = 1;
+        c->motor_q8 = 0;
+        c->frame_tick = now;
+        c->sequence = sequence;
+    }
+
     magnitude = error < 0 ? -error : error;
-    /* Raw center/sign gates avoid filter lag driving across the center. */
+
     if (magnitude <= TRACK_DEADZONE_PX) {
         c->moving = 0;
         c->speed = 0;
-        c->filtered_q8 = error * 256;
+        c->prev_error = error;
+        c->est_q8 = error * 256;
         return 0;
     }
-    if (!c->moving && magnitude <= TRACK_RESTART_PX) return 0;
+    if (!c->moving && magnitude <= TRACK_RESTART_PX) {
+        c->speed = 0;
+        return 0;
+    }
     c->moving = 1;
-    wanted = c->filtered_q8 / 256;
-    if ((wanted > 0 && error < 0) || (wanted < 0 && error > 0)) wanted = 0;
-    wanted = wanted * TRACK_GAIN_PPS / half;
-    if (wanted > 1000000 / TRACK_MIN_PULSE_US) wanted = 1000000 / TRACK_MIN_PULSE_US;
-    if (wanted < -1000000 / TRACK_MIN_PULSE_US) wanted = -1000000 / TRACK_MIN_PULSE_US;
-    /* A direction change must pass through zero for at least one update. */
-    if ((wanted < 0 && c->speed > 0) || (wanted > 0 && c->speed < 0)) wanted = 0;
-    step = (int32_t)dt * TRACK_ACCEL_PPS2 / 1000;
+
+    est = c->est_q8 / 256;
+
+    if ((est > 0 && error < 0) || (est < 0 && error > 0)) est = 0;
+    wanted = est * tuning->gain_pps / half;
+
+    ceiling = tuning->max_pps;
+
+    if (c->world_valid && c->vel_q8 != 0) {
+        ff = c->vel_q8 * tuning->gain_pps / ((int32_t)half * 256);
+        ff = ff * TRACK_FF_PCT / 100;
+        if (ff > ceiling) ff = ceiling;
+        else if (ff < -ceiling) ff = -ceiling;
+        wanted += ff;
+    }
+
+    if (wanted > ceiling) wanted = ceiling;
+    if (wanted < -ceiling) wanted = -ceiling;
+
+    if ((wanted < 0 && c->speed > 0) || (wanted > 0 && c->speed < 0)) {
+        int32_t reverse_cap = ceiling * TRACK_REVERSE_PCT / 100;
+        if (wanted > reverse_cap) wanted = reverse_cap;
+        if (wanted < -reverse_cap) wanted = -reverse_cap;
+    }
+
+    if (wanted > 0 && wanted < TRACK_MIN_ACTIVE_PPS) wanted = TRACK_MIN_ACTIVE_PPS;
+    if (wanted < 0 && wanted > -TRACK_MIN_ACTIVE_PPS) wanted = -TRACK_MIN_ACTIVE_PPS;
+
+    accel = tuning->accel_pps2;
+    if (wanted == 0) accel = TRACK_DECEL_PPS2;
+    else if (c->speed != 0 && (wanted > 0) != (c->speed > 0)) accel = TRACK_DECEL_PPS2;
+    else if (wanted > 0 && c->speed > wanted) accel = TRACK_DECEL_PPS2;
+    else if (wanted < 0 && c->speed < wanted) accel = TRACK_DECEL_PPS2;
+    step = (int32_t)dt * accel / 1000;
+    if (step < 1) step = 1;
     if (c->speed < wanted) {
         c->speed += step;
         if (c->speed > wanted) c->speed = wanted;
@@ -182,6 +277,14 @@ void Contest_Update(Contest *t, const VisionFrame *f, uint32_t now, int arrived)
     int stable = 0;
     int target;
 
+    if (t->state == TASK_FAULT && t->mode == 'F' && f &&
+        (t->fault == FAULT_LINK || t->fault == FAULT_OBSERVATION || t->fault == FAULT_SYNC)) {
+        char mode = t->mode;
+        uint8_t id = t->id;
+        uint8_t resyncs = t->resyncs;
+        Contest_Init(t, mode, id, now);
+        t->resyncs = resyncs;
+    }
     t->motion = MOTION_STOP;
     if (Contest_Ended(t)) return;
     if (f && f->mode == VISION_FAULT) {
@@ -217,7 +320,16 @@ void Contest_Update(Contest *t, const VisionFrame *f, uint32_t now, int arrived)
         return;
     }
     if (now - t->last_rx >= LINK_TIMEOUT_MS || now - t->last_obs >= OBS_TIMEOUT_MS) {
-        Contest_Fail(t, now - t->last_rx >= LINK_TIMEOUT_MS ? FAULT_LINK : FAULT_OBSERVATION, now);
+        enum TaskFault fault = now - t->last_rx >= LINK_TIMEOUT_MS ? FAULT_LINK : FAULT_OBSERVATION;
+        if (t->mode == 'F' && t->resyncs < 250u) {
+            char mode = t->mode;
+            uint8_t id = t->id;
+            uint8_t resyncs = (uint8_t)(t->resyncs + 1u);
+            Contest_Init(t, mode, id, now);
+            t->resyncs = resyncs;
+            return;
+        }
+        Contest_Fail(t, fault, now);
         return;
     }
 
@@ -237,11 +349,11 @@ void Contest_Update(Contest *t, const VisionFrame *f, uint32_t now, int arrived)
     if (now - t->last_obs >= TRACK_OBSERVATION_MS) {
         t->centered = 0;
         t->center_since = now;
-        /* Keep the task deadline running, but never drive on stale data. */
+
         target = 0;
     }
     if (t->mode == 'F') {
-        /* One continuous task: movement and occlusion have no prescribed order. */
+
         if (now - t->last_obs >= TRACK_OBSERVATION_MS) {
             t->locked = 0;
             return;
@@ -266,7 +378,7 @@ void Contest_Update(Contest *t, const VisionFrame *f, uint32_t now, int arrived)
             }
             if (t->loss_active && now - t->lost_at < TARGET_LOSS_SEARCH_DELAY_MS) {
                 if (t->state != TASK_OCCLUDED) Enter(t, TASK_OCCLUDED, now);
-                return; /* No pulses, no return-to-zero command. */
+                return;
             }
             if (t->state != TASK_SEARCH) Enter(t, TASK_SEARCH, now);
             Scan(t, arrived);
@@ -274,7 +386,6 @@ void Contest_Update(Contest *t, const VisionFrame *f, uint32_t now, int arrived)
         return;
     }
 
-    /* Timed D tests do not count centering during nominal occlusion. */
     if (t->state == TASK_OCCLUDED) {
         t->centered = 0;
         t->center_since = now;
